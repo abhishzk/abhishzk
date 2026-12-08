@@ -232,6 +232,39 @@ async function listenbrainzJson(path) {
   return (await r.json())?.payload;
 }
 
+async function jsonOrNull(url, headers = {}) {
+  try {
+    const r = await fetch(url, { headers, signal: AbortSignal.timeout(3000) });
+    return r.ok ? await r.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Playing-now listens often have no MusicBrainz mapping yet, so fall back to Spotify's public oEmbed, then a MusicBrainz search. */
+async function findArtUrl(meta) {
+  const mapped = listenbrainzArtUrl(meta);
+  if (mapped) return mapped;
+
+  const info = meta?.additional_info || {};
+  const spotifyId = String(info.spotify_id || info.origin_url || "").match(/track[/:]([A-Za-z0-9]+)/)?.[1];
+  if (spotifyId) {
+    const o = await jsonOrNull(`https://open.spotify.com/oembed?url=${encodeURIComponent(`https://open.spotify.com/track/${spotifyId}`)}`);
+    if (o?.thumbnail_url) return o.thumbnail_url;
+  }
+
+  if (meta?.release_name && meta?.artist_name) {
+    const q = `release:"${meta.release_name}" AND artist:"${meta.artist_name.split(",")[0]}"`;
+    const mb = await jsonOrNull(
+      `https://musicbrainz.org/ws/2/release/?query=${encodeURIComponent(q)}&fmt=json&limit=1`,
+      { "User-Agent": "abhishzk-profile/1.0 (https://github.com/abhishzk/abhishzk)" }
+    );
+    const id = mb?.releases?.[0]?.id;
+    if (id) return `https://coverartarchive.org/release/${id}/front-500`;
+  }
+  return null;
+}
+
 async function getLatestTrack({ user }) {
   const name = encodeURIComponent(user);
   const [now, recent] = await Promise.all([
@@ -246,7 +279,7 @@ async function getLatestTrack({ user }) {
     title: meta.track_name,
     artist: meta.artist_name || "",
     album: meta.release_name || "",
-    artUrl: listenbrainzArtUrl(meta),
+    artUrl: await findArtUrl(meta),
     isPlaying: !!playingNow
   };
 }
