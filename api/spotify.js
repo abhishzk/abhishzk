@@ -211,42 +211,43 @@ function sendSvg(res, svg) {
   res.end(svg);
 }
 
-const LASTFM_PLACEHOLDER = "2a96cbd8b46e442fc41c2b86b821562f";
+const LISTENBRAINZ_API = "https://api.listenbrainz.org/1";
 
-function pickLastfmImageUrl(images) {
-  if (!Array.isArray(images)) return null;
-  const order = ["extralarge", "large", "medium", "small"];
-  for (const size of order) {
-    const url = images.find((i) => i.size === size)?.["#text"];
-    if (url && !url.includes(LASTFM_PLACEHOLDER)) return url;
+function listenbrainzArtUrl(meta) {
+  const map = meta?.mbid_mapping;
+  if (map?.caa_release_mbid && map?.caa_id) {
+    return `https://coverartarchive.org/release/${map.caa_release_mbid}/${map.caa_id}-500.jpg`;
   }
-  return null;
+  const release = map?.release_mbid || meta?.additional_info?.release_mbid;
+  return release ? `https://coverartarchive.org/release/${release}/front-500` : null;
 }
 
-async function getLatestTrack({ apiKey, user }) {
-  const qs = new URLSearchParams({
-    method: "user.getrecenttracks",
-    user,
-    api_key: apiKey,
-    limit: "1",
-    format: "json"
-  });
-  const r = await fetch(`https://ws.audioscrobbler.com/2.0/?${qs}`, {
+async function listenbrainzJson(path) {
+  const r = await fetch(`${LISTENBRAINZ_API}${path}`, {
+    headers: { Accept: "application/json" },
     signal: AbortSignal.timeout(8000)
   });
-  const text = await r.text();
-  if (!r.ok) throw new Error(`Last.fm error ${r.status}: ${text.slice(0, 200)}`);
-  const json = JSON.parse(text);
-  if (json.error) throw new Error(`Last.fm error ${json.error}: ${json.message}`);
-  const t = json?.recenttracks?.track;
-  const track = Array.isArray(t) ? t[0] : t;
-  if (!track?.name) return null;
+  if (r.status === 404) throw new Error("ListenBrainz: user not found");
+  if (!r.ok) throw new Error(`ListenBrainz error ${r.status}`);
+  return (await r.json())?.payload;
+}
+
+async function getLatestTrack({ user }) {
+  const name = encodeURIComponent(user);
+  const [now, recent] = await Promise.all([
+    listenbrainzJson(`/user/${name}/playing-now`).catch(() => null),
+    listenbrainzJson(`/user/${name}/listens?count=1`)
+  ]);
+  const playingNow = now?.listens?.[0];
+  const listen = playingNow || recent?.listens?.[0];
+  const meta = listen?.track_metadata;
+  if (!meta?.track_name) return null;
   return {
-    title: track.name,
-    artist: track.artist?.["#text"] || track.artist?.name || "",
-    album: track.album?.["#text"] || "",
-    artUrl: pickLastfmImageUrl(track.image),
-    isPlaying: track["@attr"]?.nowplaying === "true"
+    title: meta.track_name,
+    artist: meta.artist_name || "",
+    album: meta.release_name || "",
+    artUrl: listenbrainzArtUrl(meta),
+    isPlaying: !!playingNow
   };
 }
 
@@ -263,22 +264,21 @@ module.exports = async (req, res) => {
       return res.end("Method Not Allowed");
     }
 
-    const apiKey = process.env.LASTFM_API_KEY?.trim();
-    const user = process.env.LASTFM_USER?.trim();
+    const user = process.env.LISTENBRAINZ_USER?.trim();
 
-    if (!apiKey || !user) {
+    if (!user) {
       return sendSvg(
         res,
         svgCard({
           title: "Now playing: setup needed",
-          subtitle: "Set LASTFM_API_KEY / LASTFM_USER in Vercel env.",
+          subtitle: "Set LISTENBRAINZ_USER in Vercel env.",
           right: "env missing",
           accent: "#ef4444"
         })
       );
     }
 
-    const track = await getLatestTrack({ apiKey, user });
+    const track = await getLatestTrack({ user });
     if (!track) {
       return sendSvg(
         res,
