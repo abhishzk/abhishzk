@@ -227,7 +227,7 @@ async function listenbrainzJson(path) {
     headers: { Accept: "application/json" },
     signal: AbortSignal.timeout(8000)
   });
-  if (r.status === 404) throw new Error("ListenBrainz: user not found");
+  if (r.status === 404) throw new Error(`ListenBrainz: not found (${path.split("/")[2]})`);
   if (!r.ok) throw new Error(`ListenBrainz error ${r.status}`);
   return (await r.json())?.payload;
 }
@@ -297,7 +297,7 @@ module.exports = async (req, res) => {
       return res.end("Method Not Allowed");
     }
 
-    const user = process.env.LISTENBRAINZ_USER?.trim() || "abhishzk";
+    const user = process.env.LB_USERNAME?.trim() || "abhishzk";
 
     if (!user) {
       return sendSvg(
