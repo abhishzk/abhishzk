@@ -264,7 +264,7 @@ module.exports = async (req, res) => {
       return res.end("Method Not Allowed");
     }
 
-    const user = process.env.LISTENBRAINZ_USER?.trim();
+    const user = process.env.LISTENBRAINZ_USER?.trim() || "abhishzk";
 
     if (!user) {
       return sendSvg(
